@@ -10,8 +10,9 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult
-from app.services import service_for
+from app.services import exhibition_insurance, service_for
 from app.services import cross_module as cross
+from app.store import store
 
 router = APIRouter(prefix="/api", tags=["业务资源"])
 
@@ -128,6 +129,28 @@ def preventive_chain(area: str | None = Query(default=None)) -> dict[str, Any]:
 def exhibition_chain(exhibit_name: str | None = Query(default=None)) -> dict[str, Any]:
     """展览管理链路：展览筹划 → 外借 → 运输 → 保险"""
     return cross.exhibition_chain(exhibit_name)
+
+
+@cross_router.get("/exhibition/insurance-attribution")
+def exhibition_insurance_attribution(
+    exhibit_name: str | None = Query(default=None),
+    exhibit_id: int | None = Query(default=None),
+) -> dict[str, Any]:
+    """展览保单归属核对：策展办理与展览链路共用同一份计算结果。
+
+    返回本次展览命中的保单（同一保单只列一次）、条数和命中依据，
+    以及当前确有覆盖的明细；旧登记依据原样保留，补保后按有效覆盖继续。
+    """
+    with store.snapshot():
+        plans = list(store.rows("exhibit_plan"))
+        if exhibit_id is not None:
+            plans = [p for p in plans if p.get("id") == exhibit_id]
+        elif exhibit_name:
+            plans = [p for p in plans if exhibit_name in str(p.get("展览名称", ""))]
+        return {
+            "items": [exhibition_insurance.attribution_for_plan(plan) for plan in plans],
+            "total": len(plans),
+        }
 
 
 @cross_router.get("/digitize-research")

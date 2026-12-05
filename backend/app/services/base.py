@@ -83,10 +83,17 @@ class BaseModuleService:
             if any(row.get(field) == entry[field] and row['status'] == hold['source_status']
                    for row in store.rows(hold['source'])):
                 return None, hold['message']
+        blocked = self._action_blocked(entry, action)
+        if blocked:
+            return None, blocked
         entry["status"] = target
         entry["pending"] = target not in ("已确认", self.STATUS_ORDER[-1])
         entry["abnormal"] = action in self.NEGATIVE_ACTIONS
         return entry, f"{self.ENTITY}已{action}"
+
+    def _action_blocked(self, entry: dict[str, Any], action: str) -> str | None:
+        """动作前置核对钩子；需要跨模块核验的模块自行覆盖，默认放行。"""
+        return None
 
     def domain_snapshot(self) -> dict[str, Any]:
         """返回本模块的状态统计与业务对象，供其他模块读取。"""

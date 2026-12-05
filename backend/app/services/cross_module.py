@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.services.exhibition_insurance import policy_attribution
 from app.store import store
 
 
@@ -211,73 +212,74 @@ def preventive_protection_chain(area: str | None = None) -> dict[str, Any]:
 
 
 def exhibition_chain(exhibit_name: str | None = None) -> dict[str, Any]:
-    """展览管理链路：展览筹划 → 外借 → 运输 → 保险。"""
-    result: dict[str, Any] = {
-        "exhibits": [],
-        "chains": [],
-    }
+    """展览管理链路：展览筹划 → 外借 → 运输 → 保险。
 
-    plans = _rows("exhibit_plan")
-    if exhibit_name:
-        plans = [p for p in plans if exhibit_name in str(p.get("展览名称", ""))]
-
-    for plan in plans[:20]:
-        plan_name = plan.get("展览名称", "")
-        chain_data: dict[str, Any] = {
-            "exhibit": {"id": plan["id"], "展览名称": plan_name,
-                        "展览主题": plan.get("展览主题"), "status": plan.get("status")},
-            "loans": [],
-            "transports": [],
-            "insurances": [],
+    保单归属只通过 exhibition_insurance 计算一次：清单、条数和引用依据
+    都来自同一次读取，同一保单命中多种依据时也只登记一次。
+    """
+    with store.snapshot():
+        result: dict[str, Any] = {
+            "exhibits": [],
+            "chains": [],
         }
-        plan_id = plan["id"]
 
-        # 外借（通过借展项目 或 名称匹配）
-        for row in _rows("loan_out"):
-            ref = row.get("借展项目", "")
-            if plan_name in ref or str(plan_id) in ref:
-                chain_data["loans"].append({
-                    "id": row["id"], "藏品编号": row.get("藏品编号"),
-                    "借用单位": row.get("借用单位"), "status": row.get("status"),
-                })
+        plans = _rows("exhibit_plan")
+        loans = _rows("loan_out")
+        transports = _rows("transport_record")
+        policies = _rows("insurance_policy")
+        if exhibit_name:
+            plans = [p for p in plans if exhibit_name in str(p.get("展览名称", ""))]
 
-        # 运输（通过运输任务 或 文物清单匹配）
-        for row in _rows("transport_record"):
-            task = row.get("运输任务", "")
-            items_list = row.get("文物清单", "")
-            if plan_name in task or plan_name in items_list:
-                chain_data["transports"].append({
-                    "id": row["id"], "运输方式": row.get("运输方式"),
-                    "承运单位": row.get("承运单位"), "status": row.get("status"),
-                })
+        for plan in plans[:20]:
+            plan_name = plan.get("展览名称", "")
+            chain_data: dict[str, Any] = {
+                "exhibit": {"id": plan["id"], "展览名称": plan_name,
+                            "展览主题": plan.get("展览主题"), "status": plan.get("status")},
+                "loans": [],
+                "transports": [],
+                "insurances": [],
+            }
+            plan_id = plan["id"]
 
-        # 保险（通过关联文物 匹配外借藏品编号）
-        for row in _rows("insurance_policy"):
-            ref = row.get("关联文物", "")
-            for loan in chain_data["loans"]:
-                if loan["藏品编号"] in ref:
-                    chain_data["insurances"].append({
-                        "id": row["id"], "保险公司": row.get("保险公司"),
-                        "保险金额": row.get("保险金额"), "status": row.get("status"),
+            # 外借（通过借展项目 或 名称匹配）
+            for row in loans:
+                ref = row.get("借展项目", "")
+                if plan_name in ref or str(plan_id) in ref:
+                    chain_data["loans"].append({
+                        "id": row["id"], "藏品编号": row.get("藏品编号"),
+                        "借用单位": row.get("借用单位"), "status": row.get("status"),
                     })
-                    break
-            if not any(loan["藏品编号"] in ref for loan in chain_data["loans"]) and plan_name in ref:
+
+            # 运输（通过运输任务 或 文物清单匹配）
+            for row in transports:
+                task = row.get("运输任务", "")
+                items_list = row.get("文物清单", "")
+                if plan_name in task or plan_name in items_list:
+                    chain_data["transports"].append({
+                        "id": row["id"], "运输方式": row.get("运输方式"),
+                        "承运单位": row.get("承运单位"), "status": row.get("status"),
+                    })
+
+            # 保险（两种既有依据：外借藏品编号、展览名称；双命中只纳入一次）
+            for policy in policy_attribution(plan_name, [
+                loan["藏品编号"] for loan in chain_data["loans"]
+            ], policies):
                 chain_data["insurances"].append({
-                    "id": row["id"], "保险公司": row.get("保险公司"),
-                    "保险金额": row.get("保险金额"), "status": row.get("status"),
+                    "id": policy["id"], "保险公司": policy["保险公司"],
+                    "保险金额": policy["保险金额"], "status": policy["status"],
                 })
 
-        chain_data["summary"] = {
-            "loan_count": len(chain_data["loans"]),
-            "transport_count": len(chain_data["transports"]),
-            "insurance_count": len(chain_data["insurances"]),
-            "total_linked": len(chain_data["loans"]) + len(chain_data["transports"]) + len(chain_data["insurances"]),
-        }
-        result["chains"].append(chain_data)
+            chain_data["summary"] = {
+                "loan_count": len(chain_data["loans"]),
+                "transport_count": len(chain_data["transports"]),
+                "insurance_count": len(chain_data["insurances"]),
+                "total_linked": len(chain_data["loans"]) + len(chain_data["transports"]) + len(chain_data["insurances"]),
+            }
+            result["chains"].append(chain_data)
 
-    result["total_exhibits"] = len(plans)
-    result["total_chains"] = len(result["chains"])
-    return result
+        result["total_exhibits"] = len(plans)
+        result["total_chains"] = len(result["chains"])
+        return result
 
 
 # ── 数字化研究链路 ───────────────────────────────────────────────

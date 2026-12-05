@@ -45,6 +45,34 @@ class Store:
             finally:
                 self.active.reset(token)
 
+    @contextmanager
+    def snapshot(self):
+        """读取事务：跨模块的一次计算共用同一个快照，避免读到半途提交的数据。
+
+        已经在写事务里时沿用写事务的快照，保证提交前的核验看到的仍是同一份事实。
+        """
+        if self.active.get():
+            yield
+            return
+        with closing(self.connect()) as db:
+            db.execute("BEGIN")
+            token = self.active.set((db, None, None))
+            try:
+                yield
+            finally:
+                self.active.reset(token)
+                db.execute("ROLLBACK")
+
+    @staticmethod
+    def _decode(encoded) -> list:
+        return json.loads(encoded)
+
+    def _read_snapshot(self, db, module):
+        row = db.execute(
+            "SELECT records FROM modules WHERE name=?", (module,)
+        ).fetchone()
+        return self._decode(row[0]) if row else []
+
     @staticmethod
     def read(db, module):
         row = db.execute(
@@ -59,6 +87,8 @@ class Store:
         active = self.active.get()
         if active:
             db, current, records = active
+            if current is None:
+                return self._read_snapshot(db, module)
             return records if module == current else self.read(db, module)
         with closing(self.connect()) as db:
             return self.read(db, module)

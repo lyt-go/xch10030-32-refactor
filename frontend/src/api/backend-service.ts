@@ -1,6 +1,12 @@
 import { request } from './client'
 import { moduleMeta } from '@/data/modules'
-import type { ActionResult, EntryRow, OverviewResult, PageResult } from '@/data/types'
+import type {
+  ActionResult,
+  EntryRow,
+  InsuranceAttribution,
+  OverviewResult,
+  PageResult,
+} from '@/data/types'
 
 export { moduleMeta }
 
@@ -67,4 +73,11 @@ export async function loadOverview(): Promise<OverviewResult> {
   const response = await request('/api/overview')
   if (!response.ok) throw new Error('运营概览读取失败')
   return await response.json()
+}
+
+export async function fetchInsuranceAttribution(): Promise<InsuranceAttribution[]> {
+  const response = await request('/api/cross/exhibition/insurance-attribution')
+  if (!response.ok) throw new Error('展览保单归属核对失败')
+  const result: { items: InsuranceAttribution[] } = await response.json()
+  return result.items
 }

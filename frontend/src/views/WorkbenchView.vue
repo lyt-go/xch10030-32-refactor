@@ -12,6 +12,15 @@
         <button class="btn" data-testid="export" type="button" @click="exportRows">
           导出{{ meta.name }}清单
         </button>
+        <button
+          v-if="meta.key === 'exhibit_plan'"
+          class="btn"
+          data-testid="open-attribution"
+          type="button"
+          @click="openAttribution"
+        >
+          展览保单归属核对
+        </button>
       </div>
     </header>
 
@@ -86,6 +95,35 @@
       </form>
     </div>
 
+    <!-- 展览保单归属核对：同一份计算口径供策展办理复核，历史依据和续办凭据都在这里。 -->
+    <div v-if="meta.key === 'exhibit_plan' && attributionState !== 'idle'" class="modal-backdrop" data-testid="attribution-modal">
+      <div class="modal">
+        <h3>展览保单归属核对</h3>
+        <p v-if="attributionState === 'loading'" role="status">正在核对保单归属…</p>
+        <p v-else-if="attributionState === 'error'" class="error-text">保单归属核对读取失败</p>
+        <div v-for="item in attributionItems" :key="String(item.exhibit?.id)" class="attribution-card" :data-testid="`attribution-${item.exhibit?.id}`">
+          <strong>{{ item.exhibit?.['展览名称'] }}</strong>
+          <span class="muted">状态：{{ item.exhibit?.status }}</span>
+          <span class="muted">保单条数：{{ item.policy_count }}</span>
+          <span v-if="item.needs_supplement" class="attribution-flag" :data-testid="`attribution-supplement-${item.exhibit?.id}`">
+            暂无有效覆盖，原依据可调阅，需补保后继续
+          </span>
+          <ul class="attribution-policies">
+            <li v-for="policy in item.policies" :key="String(policy.id)" :data-testid="`attribution-policy-${policy.id}`">
+              保单 {{ policy.id }} · {{ policy.保险公司 }} · {{ policy.status }}
+              <small class="muted">（依据：{{ (policy.匹配依据 ?? []).join('、') }}{{ policy.covered ? '，当前有覆盖' : '，历史依据' }}）</small>
+            </li>
+          </ul>
+          <p v-if="item.renewal_policy" class="muted" :data-testid="`attribution-renewal-${item.exhibit?.id}`">
+            续办凭据：保单 {{ item.renewal_policy.id }}（{{ item.renewal_policy.status }}）
+          </p>
+        </div>
+        <div class="page-actions">
+          <button class="btn" type="button" @click="closeAttribution">关闭</button>
+        </div>
+      </div>
+    </div>
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
@@ -99,11 +137,12 @@ import { computed, onMounted, ref } from 'vue'
 import {
   createEntry,
   downloadEntries,
+  fetchInsuranceAttribution,
   listEntries,
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
-import type { EntryRow } from '@/data/types'
+import type { EntryRow, InsuranceAttribution } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
@@ -115,6 +154,8 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const attributionItems = ref<InsuranceAttribution[]>([])
+const attributionState = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -150,6 +191,22 @@ function openCreate() {
   showCreate.value = true
 }
 
+async function openAttribution() {
+  createValues.value = {}
+  attributionState.value = 'loading'
+  try {
+    attributionItems.value = await fetchInsuranceAttribution()
+    attributionState.value = 'ready'
+  } catch {
+    attributionState.value = 'error'
+  }
+}
+
+function closeAttribution() {
+  attributionState.value = 'idle'
+  attributionItems.value = []
+}
+
 async function submitCreate() {
   creating.value = true
   errorMessage.value = ''
@@ -173,6 +230,9 @@ async function runAction(action: string, row: EntryRow) {
     await reload()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
+  } finally {
+    // 遇到在途撤回或补保时，重新打开/刷新归属核对即可看到原依据和续办凭据。
+    if (attributionState.value !== 'idle') await openAttribution()
   }
 }
 

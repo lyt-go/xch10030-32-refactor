@@ -251,3 +251,10 @@ h2 {
     max-height: 90dvh;
   }
 }
+
+/* 展览保单归属核对：历史依据与当前覆盖一并展示。 */
+.attribution-card { border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 10px; }
+.attribution-card > span { margin-left: 8px; font-size: 12px; }
+.attribution-flag { color: #b45309; }
+.attribution-policies { margin: 8px 0 0; padding-left: 18px; font-size: 13px; }
+.attribution-policies li { padding: 2px 0; }
